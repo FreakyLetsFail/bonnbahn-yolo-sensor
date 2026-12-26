@@ -1,0 +1,5 @@
+# Für die Liveübertragung durch die freigeschaltete Übergangs-ID ersetzen.
+crossing_id = "demo"
+# Fahrt nach rechts im Kamerabild: unknown, northbound oder southbound.
+# Links ist automatisch die Gegenrichtung. Nach Kamerabewegungen erneut prüfen.
+right = "unknown"

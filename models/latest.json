@@ -1,0 +1,9 @@
+{
+  "model": {
+    "format": 1,
+    "revision": 1,
+    "url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt",
+    "sha256": "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef"
+  },
+  "signature": "ad394547e776c835d1195c3ce9058c78576900c1cb2fb3dddb86385de7a13fd6af68c21f92bdb6c41b3cecf28e8115e99f75b92707b8fd9f696b90cb7d553906"
+}
