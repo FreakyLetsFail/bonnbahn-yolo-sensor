@@ -179,12 +179,21 @@ def options():
     p.add_argument(
         "--offline", action="store_true", help="Nur bereits geladene Modelle verwenden"
     )
+    p.add_argument(
+        "--preview",
+        action="store_true",
+        help="Experimentelle Nachtgewichte lokal testen",
+    )
     p.add_argument("--send", action="store_true")
     a = p.parse_args()
     if a.video and (not a.video.is_file() or a.start is None or a.start.tzinfo is None):
         p.error("--video benötigt eine Datei und --start mit Zeitzone")
     if a.start and not a.video:
         p.error("--start nur für Videodateien")
+    if a.preview and (a.send or a.profile != "fixed" or a.trains_only):
+        p.error(
+            "--preview erfordert --profile fixed ohne --send und ohne --trains-only"
+        )
     if a.send and (a.video or a.check_model or a.offline):
         p.error("--send nur im Online-Kamerabetrieb")
     if a.profile == "fixed" and (a.pilot_dir or a.barriers):
@@ -219,9 +228,11 @@ def run(a):
         return detector, None, None
 
     revision, (detector, tracker, crossing) = sync(
-        cache, factory, offline=a.offline, fixed=calibrated
+        cache, factory, offline=a.offline, fixed=calibrated, preview=a.preview
     )
-    logging.info("Profil %s r%d bereit", a.profile, revision)
+    logging.info(
+        "Profil %s%s r%d bereit", a.profile, " preview" if a.preview else "", revision
+    )
     if a.check_model:
         return
     triggers = Triggers(a.config)
@@ -229,6 +240,11 @@ def run(a):
         tracker, crossing = (
             pilot(a.pilot_dir, a.barriers) if a.pilot_dir else (Passages(), None)
         )
+    sequence = None
+    if calibrated:
+        from fixed.sequence import Sequence
+
+        sequence = Sequence(video=bool(a.video))
     out = None
     if a.send:
         if triggers.crossing == "demo":
@@ -253,6 +269,18 @@ def run(a):
         capture = snapshots(os.environ["CAMERA_URL"])
     else:
         capture = cv2.VideoCapture(source) if a.video else LiveFrames(source)
+
+    def emit(rows):
+        for stamp, end, status in rows:
+            if end:
+                logging.info(
+                    "Bildrichtung %s, Ende %s", end["direction_image"], end["reason"]
+                )
+            for event in triggers.update(stamp, end, status):
+                if out:
+                    out.add(event)
+                print(event.encode().decode(), flush=True)
+
     pool = ThreadPoolExecutor(max_workers=1)
     job = None
     check = time.monotonic() + MODEL_POLL_SECONDS
@@ -268,7 +296,9 @@ def run(a):
                 and job is None
                 and time.monotonic() >= check
             ):
-                job = pool.submit(sync, cache, factory, revision, fixed=calibrated)
+                job = pool.submit(
+                    sync, cache, factory, revision, fixed=calibrated, preview=a.preview
+                )
                 check = time.monotonic() + MODEL_POLL_SECONDS
             if job and job.done() and tracker.first is None:
                 try:
@@ -276,6 +306,8 @@ def run(a):
                     if change:
                         revision, (detector, new_tracker, new_crossing) = change
                         if calibrated:
+                            emit(sequence.flush())
+                            sequence = Sequence()
                             tracker, crossing = new_tracker, new_crossing
                         else:
                             tracker.reset()
@@ -287,19 +319,14 @@ def run(a):
             result = tracker.update(image, t, box, multiple=multiple)
             status = observe_crossing(crossing, image, t) if crossing else None
             end = result["ended"]
-            if end:
-                logging.info(
-                    "Bildrichtung %s, Ende %s", end["direction_image"], end["reason"]
-                )
-            for event in triggers.update(t, end, status):
-                if out:
-                    out.add(event)
-                print(event.encode().decode(), flush=True)
+            emit(
+                sequence.update(image, t, end, status)
+                if sequence
+                else [(t, end, status)]
+            )
     finally:
-        if a.video:
-            capture.release()
-        else:
-            capture.close()
+        if sequence:
+            emit(sequence.flush())
         pool.shutdown(wait=False, cancel_futures=True)
         if out:
             out.close()

@@ -17,7 +17,7 @@ BUNDLED = Path(__file__).resolve().parent / "models/latest.json"
 LIMIT = 64 * 1024 * 1024
 
 
-def verify(doc, fixed=False):
+def verify(doc, fixed=False, preview=False):
     payload = doc["model"]
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     Ed25519PublicKey.from_public_bytes(bytes.fromhex(PUBLIC_KEY)).verify(
@@ -26,7 +26,8 @@ def verify(doc, fixed=False):
     if (
         ("heads" in payload) != fixed
         or (fixed and not re.fullmatch("[0-9a-f]{64}", payload["heads"]))
-        or payload["format"] != 1
+        or (preview and not fixed)
+        or payload["format"] != (2 if preview else 1)
         or type(payload["revision"]) is not int
         or payload["revision"] < 1
         or not re.fullmatch("[0-9a-f]{64}", payload["sha256"])
@@ -58,8 +59,8 @@ def atomic(path, data):
     os.replace(tmp.name, path)
 
 
-def load(state, doc, factory, offline, fixed=False):
-    meta = verify(doc, fixed)
+def load(state, doc, factory, offline, fixed=False, preview=False):
+    meta = verify(doc, fixed, preview)
     digest = meta["sha256"]
     path = state / (digest + ".pt")
     if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
@@ -75,7 +76,8 @@ def load(state, doc, factory, offline, fixed=False):
 
     if digest != SHA:
         raise ValueError("Unpassende YOLO-Basis")
-    name = f"fixed-r{meta['revision']}.npz"
+    prefix = "preview" if preview else "fixed"
+    name = f"{prefix}-r{meta['revision']}.npz"
     heads = BUNDLED.parent / name
     if not heads.exists():
         heads = state / name
@@ -93,24 +95,27 @@ def load(state, doc, factory, offline, fixed=False):
     return factory(path, heads)
 
 
-def sync(state, factory, current=0, offline=False, fixed=False):
+def sync(state, factory, current=0, offline=False, fixed=False, preview=False):
     """Warm-test before marking active. Preserve the last working revision."""
-    index = state / ("fixed-active.json" if fixed else "active.json")
-    feed = FEED.replace("latest.json", "fixed.json") if fixed else FEED
-    bundled = BUNDLED.with_name("fixed.json") if fixed else BUNDLED
+    if preview and not fixed:
+        raise ValueError("Testgewichte erfordern das Profil fixed")
+    prefix = "preview" if preview else "fixed"
+    index = state / (f"{prefix}-active.json" if fixed else "active.json")
+    feed = FEED.replace("latest.json", f"{prefix}.json") if fixed else FEED
+    bundled = BUNDLED.with_name(f"{prefix}.json") if fixed else BUNDLED
     initial = json.loads(bundled.read_bytes())
-    minimum = verify(initial, fixed)["revision"]
+    minimum = verify(initial, fixed, preview)["revision"]
     candidates = {minimum: initial}
     if index.exists():
         try:
             saved = json.loads(index.read_bytes())
-            candidates[verify(saved, fixed)["revision"]] = saved
+            candidates[verify(saved, fixed, preview)["revision"]] = saved
         except Exception as exc:
             logging.warning("Defekter Modellindex (%s)", type(exc).__name__)
     if not offline:
         try:
             new = json.loads(fetch(feed, 8192))
-            rev = verify(new, fixed)["revision"]
+            rev = verify(new, fixed, preview)["revision"]
             if rev > max(max(candidates), current):
                 candidates[rev] = new
         except Exception as exc:
@@ -120,16 +125,16 @@ def sync(state, factory, current=0, offline=False, fixed=False):
             return None
         try:
             doc = candidates[revision]
-            detector = load(state, doc, factory, offline, fixed)
+            detector = load(state, doc, factory, offline, fixed, preview)
             atomic(index, json.dumps(doc).encode())
             # Retain the active release, its immediate predecessor and the bundled baseline.
-            keep = {verify(d, fixed)["sha256"] for d in candidates.values()}
+            keep = {verify(d, fixed, preview)["sha256"] for d in candidates.values()}
             keep.add(verify(json.loads(BUNDLED.read_bytes()))["sha256"])
             if fixed:
-                for old in state.glob("fixed-r*.npz"):
+                for old in state.glob(f"{prefix}-r*.npz"):
                     if (
-                        re.fullmatch(r"fixed-r[0-9]+", old.stem)
-                        and int(old.stem.removeprefix("fixed-r")) not in candidates
+                        re.fullmatch(rf"{prefix}-r[0-9]+", old.stem)
+                        and int(old.stem.removeprefix(f"{prefix}-r")) not in candidates
                     ):
                         old.unlink(missing_ok=True)
             for cached in [] if fixed else state.glob("*.pt"):

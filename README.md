@@ -33,6 +33,19 @@ Mit `--stream` (RTSP) oder `--snapshot` (HTTPS) liest der Sensor die lokale Umge
 
 Im Onlinebetrieb prüft der Client beim Start und danach stündlich auf signierte Modellupdates. Programmupdates erfolgen separat.
 
+## Testgewichte ab v0.2.3
+
+Das Profil `fixed` nutzt weiterhin die bewährten Gewichte. Mit `--preview` lässt sich ein separat signierter Kandidat für die nächtliche Schrankenstellung lokal vergleichen. Er kann bei offener Schranke häufiger `unknown` melden. Der Testmodus blockiert `--send` und benötigt die Schrankenlogik.
+
+```sh
+python sensor.py --profile fixed --preview --check-model
+python sensor.py --profile fixed --preview --snapshot
+```
+
+Für einen Vergleich dieselbe Videoaufnahme mit und ohne `--preview` auswerten. Dazu `--snapshot` durch `--video FILE --start 2026-01-01T00:00:00Z` ersetzen und die tatsächliche Startzeit einsetzen. Beide Varianten haben einen eigenen Modellindex und prüfen im Livebetrieb stündlich auf Updates. Für den erstmaligen Wechsel auf diese Programmversion den Client separat aktualisieren.
+
+Beide Varianten von `fixed` prüfen die Bildrichtung zusätzlich bei Ein- und Ausfahrt. Kurze Sichtlücken bei Güterzügen können zu einer Durchfahrt zusammengefasst werden. Die Ausgabe kann sich dadurch um mehrere Bilder verzögern. Der Zeitstempel bleibt der Zeitpunkt der letzten Sichtung. Nur bei Videodateien nutzt die Schrankenanalyse auch nachfolgende Bilder. Die Streckenrichtung für Fahrten nach rechts wird lokal über `right` in `sensor.toml` festgelegt.
+
 ## Lizenz
 
 Der Sensor steht unter der [AGPL-3.0](LICENSE). Er lädt die [Originalgewichte von Ultralytics YOLO26n](https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.pt) separat. Es gilt die [Ultralytics-Lizenz](https://www.ultralytics.com/license).
